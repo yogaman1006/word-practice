@@ -1,5 +1,5 @@
-// Adds words or scenes. Run in this folder:  node tools/add.mjs /path/to/new.json
-// new.json: { "words": { "<id>": {...} }, "scenes": { "<id>": {...} } }, either part alone is fine.
+// Adds words or listening lines. Run in this folder:  node tools/add.mjs /path/to/new.json
+// new.json: { "words": { "<id>": {...} }, "listening": { "<id>": {...} } }, either part alone is fine.
 //   A skipped word that really is a different word (car and caring): add  --different=caring
 //   "group" is the Chinese name of a meaning group already in words.json. "after": "<id>" puts the word right behind a related
 //   one of the same group (it is not saved). Without it the word goes to the end of its group.
@@ -31,9 +31,9 @@ if (process.argv.includes('--groups')) {
   process.exit();
 }
 const file = process.argv[2] || stop('no file given');
-const fresh = load(file), scenes = load('scenes.json');
+const fresh = load(file), lines = load('listening.json');
 let words = load('words.json');
-for (const k of Object.keys(fresh)) if (!['words', 'scenes'].includes(k)) stop(`unknown part "${k}"`);
+for (const k of Object.keys(fresh)) if (!['words', 'listening'].includes(k)) stop(`unknown part "${k}"`);
 const added = [], skipped = [];
 for (const [id, given] of Object.entries(fresh.words || {})) {
   const { after, ...w } = given || {};
@@ -64,16 +64,18 @@ for (const [id, given] of Object.entries(fresh.words || {})) {
   words = Object.fromEntries(list); added.push(id);
   for (const n of w.near || []) words[n] = { ...words[n], near: [...new Set([...(words[n].near || []), id])] };
 }
-for (const [id, s] of Object.entries(fresh.scenes || {})) {
-  const bad = why => stop(`scene ${id}: ${why}`);
-  if (!/^\d\d-[a-z0-9-]+$/.test(id)) bad('the id must look like 07-coffee-shop');
-  for (const k of ['title', 'about', 'a', 'b', 'added']) if (!text(s, k)) bad(`"${k}" is missing or empty`);
-  if (!dayOk(s.added)) bad(`added "${s.added}"`);
-  if (!Array.isArray(s.lines) || !s.lines.length || !s.lines.every(l => ['a', 'b'].includes(l?.who) && text(l, 'text') && text(l, 'zh'))) bad('lines');
-  if (id in scenes) { skipped.push(`scene ${id}`); continue; }
-  scenes[id] = s; added.push(`scene ${id}`);
+for (const [id, l] of Object.entries(fresh.listening || {})) {
+  const bad = why => stop(`line ${id}: ${why}`), keys = ['text', 'like', 'why', 'zh', 'say', 'added'], right = String(l?.text).replace(/[\[\]]/g, '');
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) bad('the id must look like backs-it-up');
+  for (const k of keys) if (!text(l, k)) bad(`"${k}" is missing or empty`);
+  for (const k of Object.keys(l)) if (![...keys, 'wrong'].includes(k)) bad(`unknown field "${k}"`);
+  if (!/^[^\[\]]*\[[^\[\]]+\][^\[\]]*$/.test(l.text)) bad('the text needs exactly one [part that gets missed]');
+  if (!Array.isArray(l.wrong) || l.wrong.length !== 2 || new Set([right, ...l.wrong]).size !== 3 || l.wrong.some(x => typeof x !== 'string' || !x.trim() || /[\[\]]/.test(x))) bad('"wrong" needs two other sentences');
+  if (!dayOk(l.added)) bad(`added "${l.added}"`);
+  if (id in lines) { skipped.push(`line ${id}`); continue; }
+  lines[id] = l; added.push(`line ${id}`);
 }
 // words.json keeps its order: groups, and the words inside each, lead on from one another
 const save = (f, all, ids) => writeFileSync(f, '{\n' + ids.map(k => JSON.stringify(k) + ': ' + JSON.stringify(all[k])).join(',\n') + '\n}\n');
-if (added.length) { save('words.json', words, Object.keys(words)); save('scenes.json', scenes, Object.keys(scenes).sort()); }
-console.log(`ADDED ${added.length}: ${added.join(', ') || '-'}\nSKIPPED ${skipped.length}: ${skipped.join(', ') || '-'}\nTOTAL ${Object.keys(words).length} words, ${Object.keys(scenes).length} scenes`);
+if (added.length) { save('words.json', words, Object.keys(words)); save('listening.json', lines, Object.keys(lines)); }
+console.log(`ADDED ${added.length}: ${added.join(', ') || '-'}\nSKIPPED ${skipped.length}: ${skipped.join(', ') || '-'}\nTOTAL ${Object.keys(words).length} words, ${Object.keys(lines).length} listening lines`);

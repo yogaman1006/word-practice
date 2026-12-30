@@ -1,5 +1,5 @@
 {
-// Words, scenes and answers come from store.js.
+// Words, listening lines, the list of recordings and answers come from store.js.
 // They are separate so that adding or fixing a word can never touch an answer.
 const ROUND = 10;
 const GAP_DAYS = [0, 1, 7, 27, 60]; // days until a word is asked again, by level
@@ -51,6 +51,7 @@ function newRound() {
   if (!pick.length) { hush(); atEnd = false; round = null; return message(ALL_LEARNED); }
   round = { queue: inOrder(pick).map(w => w.id), groups: [...new Set(inOrder(pick).map(w => w.group))], total: pick.length, done: 0, asked: 0, missed: new Set() };
   atEnd = false;
+  pick.forEach(w => fetchClips(reading(w)));
   ask();
 }
 const meanings = w => w.zh.split(/[、；，,;（）()]/).map(s => s.trim()).filter(Boolean);
@@ -71,9 +72,9 @@ function options(w) {
 // ---- practice ----
 const ASK = { listen: '聽句子，裡面的單字是什麼意思？', fill: '空格要填哪個字？', read: '這個字是什麼意思？' };
 const asking = (w, kind) => el('p', 'ask', el('b', '', w.group), ASK[kind]);
-const meter = () => {
-  const bar = el('b'); bar.style.width = (round.total ? round.done / round.total * 100 : 0) + '%';
-  return el('div', 'meter', el('i', '', bar), el('span', '', `還有 ${round.total - round.done} 個`));
+const meter = (r = round, unit = '個') => {
+  const bar = el('b'); bar.style.width = (r.total ? r.done / r.total * 100 : 0) + '%';
+  return el('div', 'meter', el('i', '', bar), el('span', '', `還有 ${r.total - r.done} ${unit}`));
 };
 // Which kind of question: read the word, hear the sentence, or fill the gap.
 function kindFor(w) {
@@ -95,7 +96,7 @@ function draw(w, kind, note = '') {
   const say = el('p', 'note', note);
   say.id = 'note'; say.setAttribute('role', 'status');
   if (kind === 'listen') {
-    const hear = sounds(() => [plain(w.sentence)], '播放句子', 'large', () => { if (round.queue[0] === w.id && $('hear')) draw(w, 'read', '現在播不出聲音，先看文字。'); });
+    const hear = sounds(() => [saying(w)], '播放句子', 'large', () => { if (round.queue[0] === w.id && $('hear')) draw(w, 'read', '現在播不出聲音，先看文字。'); });
     hear.id = 'hear';
     top.replaceChildren(meter(), asking(w, kind), hear, say);
   } else if (fill) {
@@ -218,17 +219,18 @@ function putBack(id) { // the count towards learned starts again; how often it w
   drawList();
   $('knowncount').focus({ preventScroll: true });
 }
+const VIEWS = ['practice', 'ear', 'list'];
 function show(view) {
-  hush(); halt();
-  for (const v of ['practice', 'shadow', 'list']) {
+  hush();
+  for (const v of VIEWS) {
     $(v).hidden = v !== view;
     if (v === view) $('tab-' + v).setAttribute('aria-current', 'page'); else $('tab-' + v).removeAttribute('aria-current');
   }
-  $('sets').hidden = view === 'shadow';
-  if (view === 'list') drawList(); else if (view === 'shadow') drawShadow(); else if (atEnd) finish(); else if (started && !round && active().length) newRound();
+  $('sets').hidden = view === 'ear';
+  if (view === 'list') drawList(); else if (view === 'ear') openEar(); else if (atEnd) finish(); else if (started && !round && active().length) newRound();
   scrollTo(0, 0);
 }
-for (const v of ['practice', 'shadow', 'list']) $('tab-' + v).onclick = () => { if (v === 'shadow') scene = null; show(v); };
+for (const v of VIEWS) $('tab-' + v).onclick = () => show(v);
 
 // ---- choosing a set ----
 function drawSets() {
@@ -245,11 +247,13 @@ function pickSet(id) {
 }
 drawSets();
 
-// ---- sound: the phone's own English voice ----
-let heard = false, current = null, keep = [];
-const hasVoice = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+// ---- sound: the recordings, and the phone's own English voice where one is missing ----
+let heard = false, current = null, keep = [], tape = { voice: '', clips: {} };
+const phone = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+const hasVoice = () => phone() || Object.keys(tape.clips).length > 0;
 document.body.toggleAttribute('data-voice', hasVoice());
-const reading = w => [w.word, plain(w.sentence)].filter(Boolean);
+const saying = w => ({ text: plain(w.sentence), clip: 's/' + w.id });
+const reading = w => [{ text: w.word, clip: 'w/' + w.id }, saying(w)].filter(x => x.text);
 const ICON = { play: 'M3 6v6h3l5 4V2L6 6zM13.5 5.5a5 5 0 0 1 0 7', stop: 'M4 4h10v10H4z' };
 function icon(name) {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
@@ -257,45 +261,85 @@ function icon(name) {
   for (const [k, v] of Object.entries({ d: ICON[name], fill: name === 'stop' ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' })) path.setAttribute(k, v);
   svg.append(path); return svg;
 }
-function sounds(lines, label = '聽', cls = '', broken) {
-  const one = (text, rate) => { const b = btn('', '', () => press(b, lines(), rate, broken)); b.dataset.label = text; face(b, false); return b; };
-  return el('div', 'snd ' + cls, one(label, 1), one('慢速', 0.7));
+function sound(text, lines, rate = 1, broken, done) {
+  const b = btn('', '', () => press(b, lines(), rate, broken, done));
+  b.dataset.label = text; face(b, false); return b;
 }
+const sounds = (lines, label = '聽', cls = '', broken) => el('div', 'snd ' + cls, sound(label, lines, 1, broken), sound('慢速', lines, SLOW, broken));
+const SLOW = 0.7;
 const face = (b, on) => b.replaceChildren(icon(on ? 'stop' : 'play'), on ? '停止' : b.dataset.label);
 function hush() {
   if (!current) return;
   face(current.b, false); current = null;
-  if (hasVoice()) speechSynthesis.cancel();
+  stopClip();
+  if (phone()) speechSynthesis.cancel();
 }
-const tellNote = t => { const n = $('note'); if (n) n.textContent = t; };
-async function press(b, lines, rate, broken) {
+const tellNote = t => { const n = document.querySelector('section:not([hidden]) .note'); if (n) n.textContent = t; };
+async function press(b, lines, rate, broken, done) {
   if (current?.b === b) return hush();
   hush();
   const me = current = { b };
   face(b, true); tellNote('');
   let code = '';
-  try { await speak(lines.map(text => ({ text })), rate); heard = true; } catch (e) { code = e?.code || 'unavailable'; }
+  try { await speak(lines, rate, () => current === me); heard = true; } catch (e) { code = e?.code || 'unavailable'; }
   if (current !== me) return; // something newer is playing, or the question changed
   current = null; face(b, false);
-  if (!code) return;
+  if (!code) return done?.();
   if (code === 'stopped') return;
   if (broken) broken(); else tellNote('現在播不出聲音。');
 }
-// Two speakers: two known good ones if it has them, else one voice at two pitches.
-function phoneVoice(who) {
-  const names = who === 'b' ? /^(Aaron|Evan|Nathan|Tom|Alex|Microsoft (Guy|Andrew))/ : /^(Samantha|Nicky|Ava|Allison|Microsoft (Aria|Jenny))/;
-  return (speechSynthesis.getVoices?.() || []).find(v => /^en[-_]US/.test(v.lang) && names.test(v.name));
+// Say these lines, each { text, clip }, one after the other. Rejects with { code }. Only one thing speaks at a time.
+async function speak(lines, rate, still) {
+  const urls = lines.map(clipUrl);
+  if (urls.every(Boolean)) {
+    try {
+      for (const [i, url] of urls.entries()) {
+        if (i) await new Promise(r => setTimeout(r, 350));
+        if (!still()) return;
+        await playClip(url, rate);
+      }
+      return;
+    } catch (e) { if (e?.code === 'stopped' || !still()) throw e; console.warn('recording', e?.code || e); }
+  }
+  return phoneSays(lines, rate);
 }
-// Say these lines, each { text, who }. Rejects with { code }. Only one thing speaks at a time.
-function speak(lines, rate) {
+// recordings: audio/index.json says which text each one speaks. A changed sentence does not match, so the old recording is not used.
+const player = new Audio(), blobs = new Map(); // one player for everything: an iPhone lets it start by itself once a tap has started it
+const mark = t => { let h = 0; for (const c of t) h = (h * 31 + c.codePointAt(0)) >>> 0; return h.toString(36); };
+const clipUrl = x => tape.clips[x.clip] === x.text ? `audio/${x.clip}.mp3?v=${mark(tape.voice + x.text)}` : null;
+function fetchClips(lines) { // ahead of time, so they start at once, and sw.js keeps them for offline
+  for (const url of lines.map(clipUrl)) {
+    if (!url || blobs.has(url)) continue;
+    blobs.set(url, null);
+    fetch(url).then(async r => { if (!r.ok) throw r.status; blobs.set(url, URL.createObjectURL(await r.blob())); }).catch(() => blobs.delete(url));
+  }
+}
+let stopClip = () => {};
+function playClip(url, rate) {
   return new Promise((resolve, reject) => {
-    if (!hasVoice()) return reject({ code: 'unavailable' });
+    let over = false;
+    const end = (f, v) => { if (over) return; over = true; clearTimeout(late); player.onended = player.onerror = player.onpause = player.onplaying = null; f(v); };
+    stopClip = () => { if (over) return; end(reject, { code: 'stopped' }); player.pause(); };
+    const late = setTimeout(() => { end(reject, { code: 'unavailable' }); player.pause(); }, 6000);
+    player.src = blobs.get(url) || url;
+    player.defaultPlaybackRate = player.playbackRate = rate;
+    player.onplaying = () => clearTimeout(late);
+    player.onended = () => end(resolve);
+    player.onerror = () => end(reject, { code: 'unavailable' });
+    player.onpause = () => { if (player.paused && !player.ended) end(reject, { code: 'stopped' }); };
+    player.play().catch(e => end(reject, { code: e?.name === 'AbortError' ? 'stopped' : 'unavailable' }));
+  });
+}
+function phoneSays(lines, rate) {
+  return new Promise((resolve, reject) => {
+    if (!phone()) return reject({ code: 'unavailable' });
     speechSynthesis.cancel();
     const late = setTimeout(() => { speechSynthesis.cancel(); reject({ code: 'unavailable' }); }, 5000); // some browsers stay silent without an error
-    keep = lines.map(({ text, who }, i) => { // kept, or some browsers drop them before the end event
+    const woman = (speechSynthesis.getVoices?.() || []).find(v => /^en[-_]US/.test(v.lang) && /^(Samantha|Nicky|Ava|Allison|Microsoft (Aria|Jenny))/.test(v.name));
+    keep = lines.map(({ text }, i) => { // kept, or some browsers drop them before the end event
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'en-US'; u.rate = rate;
-      if (who) { const v = phoneVoice(who); if (v && phoneVoice('a') && phoneVoice('b')) u.voice = v; else u.pitch = who === 'b' ? 0.75 : 1.1; }
+      if (woman) u.voice = woman;
       u.onstart = () => clearTimeout(late);
       u.onerror = e => { clearTimeout(late); reject({ code: /cancel|interrupt/.test(e.error) ? 'stopped' : 'unavailable' }); };
       if (i === lines.length - 1) u.onend = () => { clearTimeout(late); resolve(); };
@@ -304,90 +348,86 @@ function speak(lines, rate) {
     keep.forEach(u => speechSynthesis.speak(u));
   });
 }
+addEventListener('pagehide', hush);
+document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
 
-// ---- shadowing: hear a line, get time to say it, then the next line ----
-let scenes = [], gotScenes = false, scene = null, at = 0, phase = 'ready', run = null, showText = false, slow = false, holdMs = 0, sceneNote = '';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-let awake = null;
-async function stayAwake(on) { // the phone would lock its screen while the person is only talking
-  try { if (on) awake ||= await navigator.wakeLock?.request('screen'); else { const a = awake; awake = null; await a?.release(); } } catch {}
+// ---- listening: hear a line at film speed, pick what was said, see what was missed ----
+const EAR_ROUND = 7; // about 3 minutes
+const BACK = [1, 7, 27]; // a missed line returns after these days, and is finished after three right answers on its day
+let lines = new Map(), ears = {}, gotLines = false, ear = null;
+const spoken = l => ({ text: plain(l.text), clip: 'l/' + l.id });
+const earDue = l => { const p = ears[l.id]; return p && p.step < BACK.length && p.due <= day(); };
+const earWaiting = () => { const all = [...lines.values()]; return [...all.filter(earDue), ...all.filter(l => !ears[l.id])]; };
+const marked = l => { const s = split(l.text), p = el('p', 'say big', s.a, el('mark', '', s.w), s.b); p.lang = 'en'; return p; };
+const openEar = () => { if (!ear || ear.end || !ear.queue.length) startEar(); else drawLine(lines.get(ear.queue[0])); };
+function startEar() {
+  if (!lines.size) { $('stage').replaceChildren(el('h1', '', '聽力抓漏'), el('p', 'sub', gotLines ? '現在讀不到句子，連上網路再打開一次。' : '正在讀取…')); return $('controls').replaceChildren(); }
+  if (!hasVoice()) { $('stage').replaceChildren(el('h1', '', '聽力抓漏'), el('p', 'sub', '這裡播不出聲音，所以沒辦法練聽力。單字練習還是可以用。')); return $('controls').replaceChildren(); }
+  const pick = earWaiting().slice(0, EAR_ROUND);
+  if (!pick.length) pick.push(...shuffle([...lines.values()]).slice(0, EAR_ROUND)); // extra practice
+  ear = { queue: pick.map(l => l.id), total: pick.length, done: 0, missed: new Set() };
+  fetchClips(pick.map(spoken));
+  drawLine(pick[0]);
 }
-function halt() { // stop, and stay on this line
-  if (!run) return;
-  stayAwake(false);
-  run = null; phase = 'stopped';
-  if (hasVoice()) speechSynthesis.cancel();
+function drawLine(l) {
+  hush();
+  const box = $('controls'), choices = shuffle([plain(l.text), ...l.wrong]);
+  const showChoices = () => { if (box.children.length || ear.queue[0] !== l.id) return;
+    box.append(...choices.map(t => { const b = btn('opt en', t, () => answerLine(l, t)); b.lang = 'en'; return b; }), btn('plain', '聽不出來', () => answerLine(l, null))); };
+  const play = sound('播放', () => [spoken(l)], 1, null, () => { play.dataset.label = '再聽一次'; face(play, false); showChoices(); });
+  const say = el('p', 'note'); say.setAttribute('role', 'status');
+  $('stage').replaceChildren(meter(ear, '句'), el('p', 'ask', '電影的速度。先聽，再選你聽到哪一句。'), el('div', 'snd large', play), say);
+  box.replaceChildren();
+  scrollTo(0, 0);
+  if (heard) play.click();
 }
-async function playFrom(i) {
-  halt();
-  const me = run = {};
-  at = i; sceneNote = ''; stayAwake(true);
-  while (at < scene.lines.length) {
-    const line = scene.lines[at];
-    phase = 'listen'; drawShadow();
-    const t0 = performance.now();
-    try { await speak([line], slow ? 0.7 : 1); }
-    catch (e) {
-      if (run !== me) return;
-      run = null; stayAwake(false); phase = 'stopped';
-      sceneNote = e?.code === 'stopped' ? '' : '這句播不出聲音，再按一次「繼續」試試。';
-      return drawShadow();
-    }
-    if (run !== me) return;
-    // time to say it: a bit longer than the line itself took
-    holdMs = Math.min(12000, Math.max(2500, Math.round((performance.now() - t0) * 1.3 + 800)));
-    phase = 'repeat'; drawShadow();
-    await sleep(holdMs);
-    if (run !== me) return;
-    at++;
+function answerLine(l, picked) {
+  hush();
+  const right = plain(l.text), good = picked === right, box = $('controls');
+  recordLine(l.id, good);
+  ear.queue.shift();
+  if (good) ear.done++; else { ear.missed.add(l.id); ear.queue.push(l.id); } // once more at the end of the round
+  $('stage').replaceChildren(meter(ear, '句'), el('p', 'ask', good ? '聽對了' : '漏聽在畫線的地方'), marked(l), el('p', 'hint', l.zh), el('p', 'note'));
+  for (const b of [...box.children]) {
+    const yes = b.textContent === right, chosen = picked !== null && b.textContent === picked;
+    if (!yes && !chosen) { b.remove(); continue; }
+    b.disabled = true; b.classList.add(yes ? 'right' : 'wrong');
+    const tag = el('small', '', yes ? (good ? '答對了' : '其實是這句') : '你選的'); tag.lang = 'zh-Hant'; b.append(tag);
   }
-  run = null; stayAwake(false); at = 0; phase = 'end'; drawShadow();
+  const like = el('b', '', l.like); like.lang = 'en';
+  const tell = el('div', 'tell', el('p', 'like', '聽起來像 ', like), el('p', '', l.why));
+  tell.setAttribute('role', 'status');
+  const fast = sound('再聽原速', () => [spoken(l)], 1);
+  const slow = sound('先聽慢的', () => [spoken(l)], SLOW, null, () => setTimeout(() => { if (!current && slow.isConnected) fast.click(); }, 500)); // slow, then at once the real speed
+  const next = btn('go', ear.queue.length ? (good ? '下一句' : '聽得出來了，下一句') : '看結果', () => { if (ear.queue.length) drawLine(lines.get(ear.queue[0])); else finishEar(); });
+  box.append(tell, el('div', 'snd', slow, fast), next);
+  next.focus({ preventScroll: true });
+  if (!good) slow.click();
 }
-function drawShadow() {
-  const stage = $('stage'), box = $('controls');
-  if (!hasVoice()) {
-    stage.replaceChildren(el('h1', '', '跟讀'), el('p', 'sub', '這裡播不出聲音，所以沒辦法跟讀。單字練習還是可以用。'));
-    return box.replaceChildren();
-  }
-  if (!scene) {
-    stage.replaceChildren(el('h1', '', '跟讀'), el('p', 'sub', '聽一句，停一下，換你跟著說。先不看字。'));
-    return box.replaceChildren(...(scenes.length ? scenes.map(x => {
-      const b = btn('scene', '', () => { scene = x; at = 0; phase = 'ready'; showText = false; sceneNote = ''; drawShadow(); scrollTo(0, 0); });
-      b.append(el('strong', '', x.title), el('span', '', [x.about, `${x.lines.length} 句`].filter(Boolean).join('　'))); return b;
-    }) : [el('p', 'sub', gotScenes ? '還沒有對話。' : '正在讀取…')]));
-  }
-  const line = scene.lines[at], total = scene.lines.length, live = !!run;
-  const title = { ready: '準備好就開始', listen: '聽', repeat: '換你說', stopped: '先停在這句', end: '這段練完了' }[phase];
-  const bar = el('b'); if (phase === 'repeat') { bar.className = 'run'; bar.style.animationDuration = holdMs + 'ms'; }
-  const hold = el('div', 'hold', bar); hold.style.visibility = phase === 'repeat' ? 'visible' : 'hidden';
-  const text = el('div', 'lines');
-  if (showText && phase !== 'end') { const en = el('p', 'say', line.text); en.lang = 'en'; text.append(en, line.zh ? el('p', '', line.zh) : ''); }
-  const turn = el('p', 'turn', title); turn.setAttribute('role', 'status');
-  stage.replaceChildren(el('p', 'ask', scene.title), phase === 'end' ? '' : el('p', 'from', `第 ${at + 1} 句，共 ${total} 句　${scene[line.who] || ''}`), turn, hold, text, el('p', 'note', sceneNote));
-  const pick = (label, on, fn) => { const b = btn('', label, fn); b.setAttribute('aria-pressed', on); return b; };
-  const focus = document.activeElement?.dataset?.key;
-  const main = live ? btn('go', '停止', () => { halt(); drawShadow(); }) : btn('go', phase === 'end' ? '再練一次' : phase === 'ready' ? '開始' : '繼續', () => playFrom(at));
-  const again = btn('', '再聽這句', () => playFrom(at)), words = btn('', showText ? '藏起文字' : '顯示文字', () => { showText = !showText; drawText(); });
-  main.dataset.key = 'main'; again.dataset.key = 'again'; words.dataset.key = 'words';
-  words.setAttribute('aria-pressed', showText);
-  box.replaceChildren(main, ...(phase === 'end' || phase === 'ready' ? [] : [el('div', 'pair', again, words)]),
-    el('div', 'pair', pick('正常速度', !slow, () => { slow = false; drawShadow(); }), pick('慢一點', slow, () => { slow = true; drawShadow(); })),
-    btn('plain', '換一段', () => { halt(); scene = null; drawShadow(); scrollTo(0, 0); }));
-  if (focus) box.querySelector(`[data-key=${focus}]`)?.focus({ preventScroll: true });
+function finishEar() {
+  hush();
+  ear.end = true;
+  const all = Object.entries(ears).filter(([id]) => lines.has(id)).map(([, p]) => p), first = all.filter(p => p.first).length, left = earWaiting().length;
+  const dues = all.filter(p => p.step < BACK.length && p.due > day()).map(p => p.due).sort();
+  $('stage').replaceChildren(el('h1', '', '這輪聽完了'),
+    el('p', 'sub', `這輪第一次就聽對：${ear.total - ear.missed.size} / ${ear.total} 句`),
+    el('p', 'sub', '全部句子第一次就聽對：', el('b', '', `${Math.round(first / all.length * 100)}%`), `（${first} / ${all.length} 句）`),
+    dues.length ? el('p', 'sub', `漏聽的句子 ${shortDay(dues[0])} 再考你，有 ${dues.filter(d => d === dues[0]).length} 句。`) : '');
+  const missed = [...ear.missed].map(id => lines.get(id)).filter(Boolean);
+  $('controls').replaceChildren(...(missed.length ? [el('h2', '', '這輪漏聽的地方'), el('ul', 'miss', ...missed.map(l => { const b = el('strong', '', split(l.text).w); b.lang = 'en'; return el('li', '', b, l.like); }))] : []),
+    btn('go', left ? `再聽 ${Math.min(left, EAR_ROUND)} 句` : '還想聽，再來一輪', () => { startEar(); scrollTo(0, 0); }));
+  scrollTo(0, 0);
 }
-function drawText() { // without touching the countdown bar
-  const line = scene.lines[at], text = $('stage').querySelector('.lines'), b = $('controls').querySelector('[data-key=words]');
-  const en = el('p', 'say', line.text); en.lang = 'en';
-  text.replaceChildren(...(showText ? [en, line.zh ? el('p', '', line.zh) : ''] : []));
-  b.textContent = showText ? '藏起文字' : '顯示文字'; b.setAttribute('aria-pressed', showText);
+function recordLine(id, good) {
+  const p = ears[id], early = p && !earDue({ id }); // only an answer on its day moves a line on
+  const step = !p ? (good ? BACK.length : 0) : !good ? 0 : early ? p.step : p.step + 1;
+  ears[id] = { step, due: p && good && early ? p.due : step < BACK.length ? day(BACK[step]) : '', first: p ? p.first : good, times: (p?.times || 0) + 1, last: new Date().toISOString() };
+  site.db.doc('ears/' + id).set(ears[id]).catch(e => { console.error('listening not saved', id, e); warn('聽力的答案存不進這支手機'); });
 }
-function readScene(d) {
-  const x = d.data() || {}, lines = (Array.isArray(x.lines) ? x.lines : []).map(l => ({ who: l?.who === 'b' ? 'b' : 'a', text: str(l?.text), zh: str(l?.zh) })).filter(l => l.text);
-  return str(x.title) && lines.length ? { id: d.id, title: str(x.title), about: str(x.about), a: str(x.a), b: str(x.b), added: str(x.added), lines } : null;
+function readLine(d) {
+  const x = d.data() || {}, l = { id: d.id, text: str(x.text), wrong: (Array.isArray(x.wrong) ? x.wrong : []).map(str).filter(Boolean), like: str(x.like), why: str(x.why), zh: str(x.zh) };
+  return split(l.text) && l.wrong.length ? l : null;
 }
-const quiet = () => { hush(); if (run) { halt(); if (!$('shadow').hidden) drawShadow(); } };
-addEventListener('pagehide', quiet);
-document.addEventListener('visibilitychange', () => { if (document.hidden) quiet(); });
 
 // ---- loading ----
 const message = t => { $('top').replaceChildren(el('p', 'sub', t)); $('answers').replaceChildren(); };
@@ -411,9 +451,13 @@ function readProgress(d) {
   return { level: Math.max(0, Math.min(LEARNED, Math.floor(+x.level) || 0)), due: /^\d{4}-\d\d-\d\d$/.test(x.due) ? x.due : day(), right: +x.right || 0, wrong: +x.wrong || 0, last: str(x.last) };
 }
 site.db.collection('words').onSnapshot(s => { words = new Map(s.docs.map(readWord).filter(Boolean).map(w => [w.id, w])); gotWords = true; refresh(); });
-site.db.collection('scenes').onSnapshot(s => {
-  scenes = s.docs.map(readScene).filter(Boolean).sort((a, b) => b.added.localeCompare(a.added) || a.id.localeCompare(b.id)); gotScenes = true;
-  if (!$('shadow').hidden && !scene) drawShadow();
+site.db.collection('listening').onSnapshot(s => { lines = new Map(s.docs.map(readLine).filter(Boolean).map(l => [l.id, l])); gotLines = true; if (!$('ear').hidden && (!ear || !ear.done && !ear.missed.size)) startEar(); });
+site.db.collection('ears').onSnapshot(s => { ears = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); });
+site.db.collection('audio/index').onSnapshot(s => {
+  const x = Object.fromEntries(s.docs.map(d => [d.id, d.data()]));
+  tape = { voice: str(x.voice), clips: x.clips && typeof x.clips === 'object' ? x.clips : {} };
+  document.body.toggleAttribute('data-voice', hasVoice());
+  round?.queue.forEach(id => { if (words.has(id)) fetchClips(reading(words.get(id))); });
 });
 site.db.collection('progress').onSnapshot(s => { saved = new Map(s.docs.map(d => [d.id, readProgress(d)])); gotProgress = true; refresh(); });
 site.start();
