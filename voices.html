@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'unsafe-inline';font-src 'self';img-src 'self';media-src blob:;manifest-src 'self';worker-src 'self';connect-src 'self';form-action 'none';base-uri 'none'">
+<meta name="robots" content="noindex,nofollow,noarchive,noimageindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="英文單字">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#8edcf5">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#10495c">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>選一個聲音</title>
+<style>
+@font-face{font-family:Gabarito;font-weight:500;font-display:swap;src:url(fonts/gabarito-500.woff2) format("woff2")}
+@font-face{font-family:Gabarito;font-weight:800;font-display:swap;src:url(fonts/gabarito-800.woff2) format("woff2")}
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#0b1a20);--ink:light-dark(#0c2530,#e6f5fa);--soft:light-dark(#48616c,#a3bcc6);
+--field:light-dark(#8edcf5,#10495c);--line:light-dark(#0c2530,#55808f);--key:light-dark(#c4105f,#ff8ab8);
+--ok:light-dark(#0b6b3a,#8fe3b0);--okbg:light-dark(#d9f5e3,#123c28);--no:light-dark(#b3261e,#ffb1a8);--nobg:light-dark(#fde3e0,#4a1d1a);
+--btn:light-dark(#0c2530,#e6f5fa);--btnink:light-dark(#fff,#0b1a20);
+--en:Gabarito,ui-rounded,"SF Pro Rounded",system-ui,sans-serif;--zh:system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--field);color:var(--ink);font:17px/1.5 var(--zh);-webkit-text-size-adjust:100%}
+main{max-width:620px;margin:0 auto;padding:max(22px,env(safe-area-inset-top)) 18px 32px}
+h1{margin:0;font-size:32px;line-height:1.2}
+p{margin:8px 0 0}
+.en{margin-top:14px;font:500 20px/1.4 var(--en)}
+#voices{margin-top:20px}
+button{display:flex;align-items:center;gap:16px;width:100%;min-height:72px;margin:0 0 12px;padding:8px 18px;border:2px solid var(--line);border-radius:16px;background:var(--bg);color:var(--ink);font:inherit;text-align:start;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button strong{font:800 34px/1 var(--en);min-width:26px}
+button[aria-pressed=true]{background:var(--btn);color:var(--btnink)}
+button:focus-visible{outline:3px solid var(--key);outline-offset:2px}
+#say{min-height:1.5em;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<h1>選一個聲音</h1>
+<p>四個女聲唸的內容都一樣。聽完把號碼傳給 Claude。</p>
+<p class="en" lang="en">quota<br>I don't want to use up my quota too fast.<br>Are you gonna be okay? You look pale.</p>
+<div id="voices"></div>
+<p id="say" role="status"></p>
+</main>
+<script src="voices.js"></script>
+</body>
+</html>
