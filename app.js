@@ -70,11 +70,29 @@ function options(w) {
 }
 
 // ---- practice ----
+// The buttons that get pressed most sit in one row at the bottom of the screen, the main one on the right, under the thumb.
+const bar = (view, ...kids) => $('bar-' + view).replaceChildren(...kids);
+const main = b => { b.classList.add('main'); return b; };
+// A question fits on one screen: a bit smaller on a small phone, smaller still for a long one, until nothing has to be scrolled.
+let size = 1;
+function fit(more) { // more: something was added to the same question, so it never gets bigger
+  const root = document.documentElement, put = k => { size = k; root.style.setProperty('--k', k); };
+  const start = Math.max(0.68, Math.min(1, innerHeight / 780));
+  put(more ? Math.min(size, start) : start);
+  root.classList.remove('tight');
+  if (atEnd && !$('practice').hidden || ear?.end && !$('ear').hidden || !$('list').hidden) return; // results and the list may scroll
+  while (root.scrollHeight > innerHeight && size > 0.6) put(size - 0.04);
+  if (root.scrollHeight > innerHeight) root.classList.add('tight'); // the smallest phones
+}
+addEventListener('resize', () => fit());
+document.fonts?.ready.then(() => fit(true));
+// one long word fills the width, but never runs over it
+const title = w => { const h = el('h1', 'word', w.word); h.lang = 'en'; h.style.setProperty('--n', Math.max(...w.word.split(/[ -]/).map(x => x.length))); return h; };
 const ASK = { listen: '聽句子，裡面的單字是什麼意思？', fill: '空格要填哪個字？', read: '這個字是什麼意思？' };
 const asking = (w, kind) => el('p', 'ask', el('b', '', w.group), ASK[kind]);
-const meter = (r = round, unit = '個') => {
-  const bar = el('b'); bar.style.width = (r.total ? r.done / r.total * 100 : 0) + '%';
-  return el('div', 'meter', el('i', '', bar), el('span', '', `還有 ${r.total - r.done} ${unit}`));
+const meter = (r = round, unit = '個', side = picker()) => {
+  const line = el('b'); line.style.width = (r.total ? r.done / r.total * 100 : 0) + '%';
+  return el('div', 'meter', el('i', '', line), el('span', '', `還有 ${r.total - r.done} ${unit}`), side);
 };
 // Which kind of question: read the word, hear the sentence, or fill the gap.
 function kindFor(w) {
@@ -92,24 +110,26 @@ function ask() {
   draw(w, kind);
 }
 function draw(w, kind, note = '') {
+  $('top').className = kind === 'listen' ? 'wrap mid' : 'wrap'; // nothing to read yet: the question stands in the middle
   const fill = kind === 'fill', s = split(w.sentence), top = $('top');
   const say = el('p', 'note', note);
   say.id = 'note'; say.setAttribute('role', 'status');
+  const unknown = btn('', '不知道', () => answer(w, null, kind));
   if (kind === 'listen') {
-    const hear = sounds(() => [saying(w)], '播放句子', 'large', () => { if (round.queue[0] === w.id && $('hear')) draw(w, 'read', '現在播不出聲音，先看文字。'); });
-    hear.id = 'hear';
-    top.replaceChildren(meter(), asking(w, kind), hear, say);
+    const lines = () => [saying(w)], broken = () => { if (round.queue[0] === w.id && $('hear')) draw(w, 'read', '現在播不出聲音，先看文字。'); };
+    const hear = main(sound('播放', lines, 1, broken)); hear.id = 'hear';
+    top.replaceChildren(meter(), asking(w, kind), btn('plain', '現在不方便聽，改看文字', () => { hush(); draw(w, 'read'); }), say);
+    bar('practice', unknown, sound('慢速', lines, SLOW, broken), hear);
   } else if (fill) {
     top.replaceChildren(meter(), asking(w, kind), el('p', 'say big', s.a, el('span', 'gap', '\u00a0'), s.b), el('p', 'hint', w.zh), say);
+    bar('practice', unknown);
   } else {
-    top.replaceChildren(meter(), asking(w, kind), el('h1', 'word', w.word), w.sentence ? sentence(w, 'say') : '', sounds(() => reading(w)), say);
-    top.querySelector('h1').lang = 'en';
+    top.replaceChildren(meter(), asking(w, kind), title(w), w.sentence ? sentence(w, 'say') : '', say);
+    bar('practice', unknown, sound('慢速', () => reading(w), SLOW), sound('聽', () => reading(w)));
   }
-  const btns = options(w).map(o => { const b = btn('opt' + (fill ? ' en' : ''), fill ? o.word : o.zh, () => answer(w, o, kind)); b.dataset.id = o.id; return b; });
-  $('answers').replaceChildren(...btns, btn('plain', '不知道', () => answer(w, null, kind)),
-    ...(kind === 'listen' ? [btn('plain', '現在不方便聽，改看文字', () => { hush(); draw(w, 'read'); })] : []));
-  scrollTo(0, 0);
-  if (kind === 'listen' && heard) $('hear').firstChild.click(); // they have already used sound on this visit
+  $('answers').replaceChildren(...options(w).map(o => { const b = btn('opt' + (fill ? ' en' : ''), fill ? o.word : o.zh, () => answer(w, o, kind)); b.dataset.id = o.id; return b; }));
+  fit(); scrollTo(0, 0);
+  if (kind === 'listen' && heard) $('hear').click(); // they have already used sound on this visit
 }
 function answer(w, picked, kind) {
   const fill = kind === 'fill';
@@ -121,7 +141,8 @@ function answer(w, picked, kind) {
   if (good) round.done++;
   else { round.missed.add(w.id); round.queue.splice(Math.min(3, round.queue.length), 0, w.id); }
   $('top').querySelector('.meter').replaceWith(meter());
-  if (kind === 'listen') { $('hear').replaceWith(el('h1', 'word', w.word), sentence(w, 'say')); $('top').querySelector('h1').lang = 'en'; }
+  $('top').className = 'wrap';
+  if (kind === 'listen') $('top').querySelector('.plain').replaceWith(title(w), sentence(w, 'say'));
   if (fill) { const g = $('top').querySelector('.gap'); g.replaceWith(el('mark', '', split(w.sentence).w)); }
   for (const b of [...box.children]) {
     const right = b.dataset.id === w.id, chosen = picked && b.dataset.id === picked.id;
@@ -130,24 +151,28 @@ function answer(w, picked, kind) {
     b.classList.add(right ? 'right' : 'wrong');
     b.append(el('small', '', right ? (good ? '答對了' : '正確答案') : '你選的'));
   }
-  const tell = el('div', 'tell', fill ? null : el('p', 'en', w.en), fill ? el('p', 'en', w.word + ': ' + w.en) : null, from(w), learned(w.id) ? el('p', '', '這個字你記熟了，以後不會再考。') : null, kind === 'read' ? null : sounds(() => reading(w)));
+  const tell = el('div', 'tell', fill ? null : el('p', 'en', w.en), fill ? el('p', 'en', w.word + ': ' + w.en) : null, from(w), learned(w.id) ? el('p', '', '這個字你記熟了，以後不會再考。') : null);
   tell.setAttribute('role', 'status');
-  const next = btn('go', round.queue.length ? '下一個' : '看結果', ask);
-  box.append(tell, next);
+  const next = main(btn('', round.queue.length ? '下一個' : '看結果', ask));
+  box.append(tell);
+  bar('practice', sound('慢速', () => reading(w), SLOW), sound('聽', () => reading(w)), next);
+  fit(true);
   next.focus({ preventScroll: true });
 }
 function finish() {
+  $('top').className = 'wrap';
   atEnd = true;
   const left = waiting().length, missed = [...round.missed].map(id => words.get(id)).filter(Boolean);
   hush();
-  $('top').replaceChildren(
+  $('top').replaceChildren(el('div', 'meter end', picker()),
     el('h1', '', left ? '這輪練完了' : '今天該練的都練完了'),
     el('p', 'sub', `這輪的分類：${round.groups.join('、')}`),
     el('p', 'sub', `${round.total} 個字裡，第一次就答對 ${round.total - missed.length} 個。`),
     el('p', 'sub', left ? `還有 ${left} 個字可以練。` : active().length ? nextTime() : ALL_LEARNED));
   const ul = el('ul', 'miss', ...missed.map(w => { const b = el('strong', '', w.word); b.lang = 'en'; return el('li', '', b, w.zh); }));
-  $('answers').replaceChildren(...(missed.length ? [el('h2', '', '這輪答錯過的字'), ul] : []),
-    ...(active().length ? [btn('go', left ? `再練 ${choose().length} 個` : '還想練，再來一輪', newRound)] : []));
+  $('answers').replaceChildren(...(missed.length ? [el('h2', '', '這輪答錯過的字'), ul] : []));
+  fit();
+  bar('practice', ...(active().length ? [main(btn('', left ? `再練 ${choose().length} 個` : '還想練，再來一輪', newRound))] : []));
 }
 function nextTime() {
   const dues = active().map(w => progress(w.id)?.due).filter(d => d && d > day()).sort();
@@ -195,7 +220,8 @@ function drawList() {
     const name = el('strong', '', w.word); name.lang = 'en';
     return el('li', '', el('div', 'top', el('div', '', name, from2(w)), state), el('p', 'zh', w.zh), el('p', 'en', w.en), w.sentence ? sentence(w, 'en') : null, from(w), sounds(() => reading(w)));
   };
-  $('count').textContent = `${SETS.find(x => x[0] === set)[1]}：${all.length} 個字`;
+  $('count').textContent = `${all.length} 個字`;
+  $('listset').replaceChildren(picker());
   $('known').hidden = !known.length;
   $('knowncount').textContent = `已經記熟：${known.length} 個`;
   $('knownrows').replaceChildren(...known.map(w => { const b = btn('back', '放回練習', () => putBack(w.id)); b.setAttribute('aria-label', `把 ${w.word} 放回練習`); return row(w, b); }));
@@ -224,28 +250,28 @@ function show(view) {
   hush();
   for (const v of VIEWS) {
     $(v).hidden = v !== view;
+    if (v !== 'list') $('bar-' + v).hidden = v !== view;
     if (v === view) $('tab-' + v).setAttribute('aria-current', 'page'); else $('tab-' + v).removeAttribute('aria-current');
   }
-  $('sets').hidden = view === 'ear';
   if (view === 'list') drawList(); else if (view === 'ear') openEar(); else if (atEnd) finish(); else if (started && !round && active().length) newRound();
-  scrollTo(0, 0);
+  fit(); scrollTo(0, 0);
 }
 for (const v of VIEWS) $('tab-' + v).onclick = () => show(v);
 
 // ---- choosing a set ----
-function drawSets() {
-  $('sets').replaceChildren(...SETS.map(([id, name]) => { const b = btn('', name, () => pickSet(id)); b.setAttribute('aria-pressed', id === set); b.dataset.set = id; return b; }));
+function picker() { // which words to practise. Seldom changed, so it stays small and at the top
+  const s = el('select', '', ...SETS.map(([id, name]) => { const o = el('option', '', name); o.value = id; o.selected = id === set; return o; }));
+  s.setAttribute('aria-label', '要練哪一組'); s.onchange = () => pickSet(s.value);
+  return el('div', 'pick', s);
 }
 function pickSet(id) {
   if (id === set) return;
   set = id;
   try { localStorage.setItem('set', id); } catch {}
-  drawSets();
   if (!started) return;
   if (mine().length) newRound(); else { hush(); atEnd = false; round = null; message('這一組還沒有單字。'); }
   if (!$('list').hidden) drawList();
 }
-drawSets();
 
 // ---- sound: the recordings, and the phone's own English voice where one is missing ----
 let heard = false, current = null, keep = [], tape = { voice: '', clips: {} };
@@ -262,7 +288,7 @@ function icon(name) {
   svg.append(path); return svg;
 }
 function sound(text, lines, rate = 1, broken, done) {
-  const b = btn('', '', () => press(b, lines(), rate, broken, done));
+  const b = btn('voice', '', () => press(b, lines(), rate, broken, done));
   b.dataset.label = text; face(b, false); return b;
 }
 const sounds = (lines, label = '聽', cls = '', broken) => el('div', 'snd ' + cls, sound(label, lines, 1, broken), sound('慢速', lines, SLOW, broken));
@@ -361,8 +387,8 @@ const earWaiting = () => { const all = [...lines.values()]; return [...all.filte
 const marked = l => { const s = split(l.text), p = el('p', 'say big', s.a, el('mark', '', s.w), s.b); p.lang = 'en'; return p; };
 const openEar = () => { if (!ear || ear.end || !ear.queue.length) startEar(); else drawLine(lines.get(ear.queue[0])); };
 function startEar() {
-  if (!lines.size) { $('stage').replaceChildren(el('h1', '', '聽力抓漏'), el('p', 'sub', gotLines ? '現在讀不到句子，連上網路再打開一次。' : '正在讀取…')); return $('controls').replaceChildren(); }
-  if (!hasVoice()) { $('stage').replaceChildren(el('h1', '', '聽力抓漏'), el('p', 'sub', '這裡播不出聲音，所以沒辦法練聽力。單字練習還是可以用。')); return $('controls').replaceChildren(); }
+  if (!lines.size) { $('stage').replaceChildren(el('h1', '', '聽力抓漏'), el('p', 'sub', gotLines ? '現在讀不到句子，連上網路再打開一次。' : '正在讀取…')); bar('ear'); return $('controls').replaceChildren(); }
+  if (!hasVoice()) { $('stage').replaceChildren(el('h1', '', '聽力抓漏'), el('p', 'sub', '這裡播不出聲音，所以沒辦法練聽力。單字練習還是可以用。')); bar('ear'); return $('controls').replaceChildren(); }
   const pick = earWaiting().slice(0, EAR_ROUND);
   if (!pick.length) pick.push(...shuffle([...lines.values()]).slice(0, EAR_ROUND)); // extra practice
   ear = { queue: pick.map(l => l.id), total: pick.length, done: 0, missed: new Set() };
@@ -373,12 +399,15 @@ function drawLine(l) {
   hush();
   const box = $('controls'), choices = shuffle([plain(l.text), ...l.wrong]);
   const showChoices = () => { if (box.children.length || ear.queue[0] !== l.id) return;
-    box.append(...choices.map(t => { const b = btn('opt en', t, () => answerLine(l, t)); b.lang = 'en'; return b; }), btn('plain', '聽不出來', () => answerLine(l, null))); };
-  const play = sound('播放', () => [spoken(l)], 1, null, () => { play.dataset.label = '再聽一次'; face(play, false); showChoices(); });
+    box.append(...choices.map(t => { const b = btn('opt en', t, () => answerLine(l, t)); b.lang = 'en'; return b; }));
+    $('bar-ear').prepend(btn('', '聽不出來', () => answerLine(l, null))); fit(true); };
+  const play = main(sound('播放', () => [spoken(l)], 1, null, () => { play.dataset.label = '再聽一次'; face(play, false); showChoices(); }));
   const say = el('p', 'note'); say.setAttribute('role', 'status');
-  $('stage').replaceChildren(meter(ear, '句'), el('p', 'ask', '電影的速度。先聽，再選你聽到哪一句。'), el('div', 'snd large', play), say);
+  $('stage').className = 'wrap mid';
+  $('stage').replaceChildren(meter(ear, '句', null), el('p', 'ask', '先聽，再選你聽到哪一句'), el('p', 'sub', '這是電影裡說話的速度。'), say);
+  bar('ear', play);
   box.replaceChildren();
-  scrollTo(0, 0);
+  fit(); scrollTo(0, 0);
   if (heard) play.click();
 }
 function answerLine(l, picked) {
@@ -387,7 +416,8 @@ function answerLine(l, picked) {
   recordLine(l.id, good);
   ear.queue.shift();
   if (good) ear.done++; else { ear.missed.add(l.id); ear.queue.push(l.id); } // once more at the end of the round
-  $('stage').replaceChildren(meter(ear, '句'), el('p', 'ask', good ? '聽對了' : '漏聽在畫線的地方'), marked(l), el('p', 'hint', l.zh), el('p', 'note'));
+  $('stage').className = 'wrap';
+  $('stage').replaceChildren(meter(ear, '句', null), el('p', 'ask', good ? '聽對了' : '漏聽在畫線的地方'), marked(l), el('p', 'hint', l.zh), el('p', 'note'));
   for (const b of [...box.children]) {
     const yes = b.textContent === right, chosen = picked !== null && b.textContent === picked;
     if (!yes && !chosen) { b.remove(); continue; }
@@ -397,16 +427,20 @@ function answerLine(l, picked) {
   const like = el('b', '', l.like); like.lang = 'en';
   const tell = el('div', 'tell', el('p', 'like', '聽起來像 ', like), el('p', '', l.why));
   tell.setAttribute('role', 'status');
-  const fast = sound('再聽原速', () => [spoken(l)], 1);
-  const slow = sound('先聽慢的', () => [spoken(l)], SLOW, null, () => setTimeout(() => { if (!current && slow.isConnected) fast.click(); }, 500)); // slow, then at once the real speed
-  const next = btn('go', ear.queue.length ? (good ? '下一句' : '聽得出來了，下一句') : '看結果', () => { if (ear.queue.length) drawLine(lines.get(ear.queue[0])); else finishEar(); });
-  box.append(tell, el('div', 'snd', slow, fast), next);
+  const fast = sound('原速', () => [spoken(l)], 1);
+  const slow = sound('慢速', () => [spoken(l)], SLOW, null, () => setTimeout(() => { if (!current && slow.isConnected) fast.click(); }, 500)); // slow, then at once the real speed
+  const next = main(btn('', ear.queue.length ? '下一句' : '看結果', () => { if (ear.queue.length) drawLine(lines.get(ear.queue[0])); else finishEar(); }));
+  if (!good) tell.append(el('p', 'from', '先放慢的，再放原速。聽得出來再按下一句。'));
+  box.append(tell);
+  bar('ear', slow, fast, next);
+  fit(true);
   next.focus({ preventScroll: true });
   if (!good) slow.click();
 }
 function finishEar() {
   hush();
   ear.end = true;
+  fit();
   const all = Object.entries(ears).filter(([id]) => lines.has(id)).map(([, p]) => p), first = all.filter(p => p.first).length, left = earWaiting().length;
   const dues = all.filter(p => p.step < BACK.length && p.due > day()).map(p => p.due).sort();
   $('stage').replaceChildren(el('h1', '', '這輪聽完了'),
@@ -414,8 +448,8 @@ function finishEar() {
     el('p', 'sub', '全部句子第一次就聽對：', el('b', '', `${Math.round(first / all.length * 100)}%`), `（${first} / ${all.length} 句）`),
     dues.length ? el('p', 'sub', `漏聽的句子 ${shortDay(dues[0])} 再考你，有 ${dues.filter(d => d === dues[0]).length} 句。`) : '');
   const missed = [...ear.missed].map(id => lines.get(id)).filter(Boolean);
-  $('controls').replaceChildren(...(missed.length ? [el('h2', '', '這輪漏聽的地方'), el('ul', 'miss', ...missed.map(l => { const b = el('strong', '', split(l.text).w); b.lang = 'en'; return el('li', '', b, l.like); }))] : []),
-    btn('go', left ? `再聽 ${Math.min(left, EAR_ROUND)} 句` : '還想聽，再來一輪', () => { startEar(); scrollTo(0, 0); }));
+  $('controls').replaceChildren(...(missed.length ? [el('h2', '', '這輪漏聽的地方'), el('ul', 'miss', ...missed.map(l => { const b = el('strong', '', split(l.text).w); b.lang = 'en'; return el('li', '', b, l.like); }))] : []));
+  bar('ear', main(btn('', left ? `再聽 ${Math.min(left, EAR_ROUND)} 句` : '還想聽，再來一輪', () => { startEar(); scrollTo(0, 0); })));
   scrollTo(0, 0);
 }
 function recordLine(id, good) {
@@ -430,13 +464,13 @@ function readLine(d) {
 }
 
 // ---- loading ----
-const message = t => { $('top').replaceChildren(el('p', 'sub', t)); $('answers').replaceChildren(); };
+const message = t => { $('top').className = 'wrap'; $('top').replaceChildren(el('div', 'meter end', picker()), el('p', 'sub', t)); $('answers').replaceChildren(); bar('practice'); };
 function refresh() {
   if (!gotWords || !gotProgress) return;
   if (!started) {
     if (!words.size) return message('現在讀不到單字，連上網路再打開一次。');
     started = true;
-    if (!mine().length) { set = 'all'; drawSets(); }
+    if (!mine().length) set = 'all';
     if (mine().length) newRound(); else message('這一組還沒有單字。');
   } else if (!round || (!atEnd && !round.done && !round.missed.size && !$('practice').hidden)) { if (mine().length) newRound(); } // nothing answered yet: start from the newest words
   else if (atEnd) finish();
