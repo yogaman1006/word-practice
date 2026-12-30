@@ -398,7 +398,7 @@ function refresh() {
     started = true;
     if (!mine().length) { set = 'all'; drawSets(); }
     if (mine().length) newRound(); else message('這一組還沒有單字。');
-  } else if (!round) { if (mine().length) newRound(); }
+  } else if (!round || (!atEnd && !round.done && !round.missed.size && !$('practice').hidden)) { if (mine().length) newRound(); } // nothing answered yet: start from the newest words
   else if (atEnd) finish();
   if (!$('list').hidden) drawList();
 }
