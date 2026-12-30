@@ -4,7 +4,7 @@
 const ROUND = 10;
 const GAP_DAYS = [0, 1, 7, 27, 60]; // days until a word is asked again, by level
 const LEARNED = GAP_DAYS.length - 1; // a word at this level has left the practice. It takes that many right answers in a row, each on or after its due day
-const SETS = [['talk', '聊天學到的'], ['toefl', '托福'], ['gre', 'GRE']];
+const SETS = [['all', '全部'], ['talk', '聊天'], ['toefl', '托福'], ['gre', 'GRE']];
 const $ = id => document.getElementById(id);
 const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids.filter(k => k != null)); return n; };
 const btn = (cls, text, fn) => { const b = el('button', cls, text); b.type = 'button'; b.onclick = fn; return b; };
@@ -15,9 +15,9 @@ const str = v => typeof v === 'string' ? v.trim() : '';
 
 let words = new Map(), saved = new Map(), unsaved = new Map();
 let gotWords = false, gotProgress = false, started = false, round = null, atEnd = false;
-let set = 'talk';
+let set = 'all';
 try { const s = localStorage.getItem('set'); if (SETS.some(x => x[0] === s)) set = s; } catch {}
-const mine = () => [...words.values()].filter(w => w.set === set);
+const mine = () => [...words.values()].filter(w => set === 'all' || w.set === set); // in the order of words.json: group by group
 const progress = id => unsaved.get(id) || saved.get(id) || null;
 
 const learned = id => progress(id)?.level >= LEARNED;
@@ -31,14 +31,25 @@ const from = w => w.sentence ? el('p', 'from', w.sentence_from === 'talk' ? '句
 
 // ---- choosing words ----
 const isDue = id => { const p = progress(id); return p && p.level < LEARNED && p.due <= day(); };
-const fresh = () => mine().filter(w => !progress(w.id)).sort((a, b) => b.added.localeCompare(a.added));
+const fresh = () => mine().filter(w => !progress(w.id));
 const waiting = () => mine().filter(w => isDue(w.id)).sort((a, b) => progress(a.id).due.localeCompare(progress(b.id).due)).concat(fresh());
+// Words that are due come first. New ones come a whole group at a time, so related words are learned together.
+function choose() {
+  const pick = mine().filter(w => isDue(w.id)).sort((a, b) => progress(a.id).due.localeCompare(progress(b.id).due)).slice(0, ROUND);
+  for (const w of fresh()) {
+    if (pick.length === ROUND || (pick.length >= 5 && w.group !== pick.at(-1).group)) break;
+    pick.push(w);
+  }
+  return pick;
+}
+// due words, then new ones, and in both parts related words next to each other
+const inOrder = pick => { const all = mine().filter(w => pick.includes(w)); return [...all.filter(w => progress(w.id)), ...all.filter(w => !progress(w.id))]; };
 const ALL_LEARNED = '這一組的字你都記熟了。想再練，可以到單字表放回來。';
 function newRound() {
-  let pick = waiting().slice(0, ROUND);
-  if (!pick.length) pick = shuffle(active()).sort((a, b) => progress(a.id).level - progress(b.id).level).slice(0, ROUND);
+  let pick = choose();
+  if (!pick.length) pick = shuffle(active()).sort((a, b) => progress(a.id).level - progress(b.id).level).slice(0, ROUND); // extra practice
   if (!pick.length) { hush(); atEnd = false; round = null; return message(ALL_LEARNED); }
-  round = { queue: shuffle(pick).map(w => w.id), total: pick.length, done: 0, asked: 0, missed: new Set() };
+  round = { queue: inOrder(pick).map(w => w.id), groups: [...new Set(inOrder(pick).map(w => w.group))], total: pick.length, done: 0, asked: 0, missed: new Set() };
   atEnd = false;
   ask();
 }
@@ -46,8 +57,8 @@ const meanings = w => w.zh.split(/[、；，,;（）()]/).map(s => s.trim()).fil
 function options(w) {
   const own = new Set(meanings(w)), said = plain(w.sentence).toLowerCase();
   // no second right answer: skip words that mean the same, and other words that are in the sentence itself
-  const rest = shuffle([...words.values()].filter(o => o.id !== w.id && !meanings(o).some(m => own.has(m)) && !said.includes(o.word.toLowerCase())));
-  const rank = o => (o.set === w.set ? 0 : 2) + (o.pos === w.pos ? 0 : 1);
+  const rest = shuffle([...words.values()].filter(o => o.id !== w.id && !meanings(o).some(m => own.has(m)) && !w.near.includes(o.id) && !o.near.includes(w.id) && !said.includes(o.word.toLowerCase())));
+  const rank = o => (o.group === w.group ? 0 : 2) + (o.pos === w.pos ? 0 : 1); // from the same group first: telling related words apart is the point
   const wrong = [];
   for (const o of rest.sort((a, b) => rank(a) - rank(b))) { // nor two wrong ones that mean the same
     if (wrong.length === 3) break;
@@ -58,6 +69,8 @@ function options(w) {
 }
 
 // ---- practice ----
+const ASK = { listen: '聽句子，裡面的單字是什麼意思？', fill: '空格要填哪個字？', read: '這個字是什麼意思？' };
+const asking = (w, kind) => el('p', 'ask', el('b', '', w.group), ASK[kind]);
 const meter = () => {
   const bar = el('b'); bar.style.width = (round.total ? round.done / round.total * 100 : 0) + '%';
   return el('div', 'meter', el('i', '', bar), el('span', '', `還有 ${round.total - round.done} 個`));
@@ -84,11 +97,11 @@ function draw(w, kind, note = '') {
   if (kind === 'listen') {
     const hear = sounds(() => [plain(w.sentence)], '播放句子', 'large', () => { if (round.queue[0] === w.id && $('hear')) draw(w, 'read', '現在播不出聲音，先看文字。'); });
     hear.id = 'hear';
-    top.replaceChildren(meter(), el('p', 'ask', '聽句子，裡面的單字是什麼意思？'), hear, say);
+    top.replaceChildren(meter(), asking(w, kind), hear, say);
   } else if (fill) {
-    top.replaceChildren(meter(), el('p', 'ask', '空格要填哪個字？'), el('p', 'say big', s.a, el('span', 'gap', '\u00a0'), s.b), el('p', 'hint', w.zh), say);
+    top.replaceChildren(meter(), asking(w, kind), el('p', 'say big', s.a, el('span', 'gap', '\u00a0'), s.b), el('p', 'hint', w.zh), say);
   } else {
-    top.replaceChildren(meter(), el('p', 'ask', '這個字是什麼意思？'), el('h1', 'word', w.word), w.sentence ? sentence(w, 'say') : '', sounds(() => reading(w)), say);
+    top.replaceChildren(meter(), asking(w, kind), el('h1', 'word', w.word), w.sentence ? sentence(w, 'say') : '', sounds(() => reading(w)), say);
     top.querySelector('h1').lang = 'en';
   }
   const btns = options(w).map(o => { const b = btn('opt' + (fill ? ' en' : ''), fill ? o.word : o.zh, () => answer(w, o, kind)); b.dataset.id = o.id; return b; });
@@ -128,11 +141,12 @@ function finish() {
   hush();
   $('top').replaceChildren(
     el('h1', '', left ? '這輪練完了' : '今天該練的都練完了'),
+    el('p', 'sub', `這輪的分類：${round.groups.join('、')}`),
     el('p', 'sub', `${round.total} 個字裡，第一次就答對 ${round.total - missed.length} 個。`),
     el('p', 'sub', left ? `還有 ${left} 個字可以練。` : active().length ? nextTime() : ALL_LEARNED));
   const ul = el('ul', 'miss', ...missed.map(w => { const b = el('strong', '', w.word); b.lang = 'en'; return el('li', '', b, w.zh); }));
   $('answers').replaceChildren(...(missed.length ? [el('h2', '', '這輪答錯過的字'), ul] : []),
-    ...(active().length ? [btn('go', left ? `再練 ${Math.min(left, ROUND)} 個` : '還想練，再來一輪', newRound)] : []));
+    ...(active().length ? [btn('go', left ? `再練 ${choose().length} 個` : '還想練，再來一輪', newRound)] : []));
 }
 function nextTime() {
   const dues = active().map(w => progress(w.id)?.due).filter(d => d && d > day()).sort();
@@ -173,19 +187,28 @@ function warn(text) {
 $('retry').onclick = () => { for (const id of [...failed]) store(id); };
 
 // ---- word list ----
+const openGroups = new Set();
 function drawList() {
-  const all = mine().sort((a, b) => b.added.localeCompare(a.added) || a.word.localeCompare(b.word)), known = all.filter(w => learned(w.id));
+  const all = mine(), known = all.filter(w => learned(w.id)), from2 = w => set === 'all' && w.set !== 'talk' ? el('small', '', SETS.find(x => x[0] === w.set)[1]) : null;
   const row = (w, state) => {
     const name = el('strong', '', w.word); name.lang = 'en';
-    return el('li', '', el('div', 'top', name, state), el('p', 'zh', w.zh), el('p', 'en', w.en), w.sentence ? sentence(w, 'en') : null, from(w), sounds(() => reading(w)));
+    return el('li', '', el('div', 'top', el('div', '', name, from2(w)), state), el('p', 'zh', w.zh), el('p', 'en', w.en), w.sentence ? sentence(w, 'en') : null, from(w), sounds(() => reading(w)));
   };
   $('count').textContent = `${SETS.find(x => x[0] === set)[1]}：${all.length} 個字`;
   $('known').hidden = !known.length;
   $('knowncount').textContent = `已經記熟：${known.length} 個`;
   $('knownrows').replaceChildren(...known.map(w => { const b = btn('back', '放回練習', () => putBack(w.id)); b.setAttribute('aria-label', `把 ${w.word} 放回練習`); return row(w, b); }));
-  $('rows').replaceChildren(...all.filter(w => !learned(w.id)).map(w => {
-    const p = progress(w.id);
-    return row(w, el('span', '', !p ? '還沒練' : p.due <= day() ? '今天要練' : `${shortDay(p.due)} 再練`));
+  const groups = new Map();
+  for (const w of all) if (!learned(w.id)) groups.set(w.group, [...(groups.get(w.group) || []), w]);
+  $('rows').replaceChildren(...[...groups].map(([name, list]) => {
+    const box = el('details', 'group', el('summary', '', el('strong', '', name), el('span', '', `${list.length} 個字`)));
+    const fill = () => { if (box.open && !box.querySelector('ul')) box.append(el('ul', '', ...list.map(w => {
+      const p = progress(w.id);
+      return row(w, el('span', '', !p ? '還沒練' : p.due <= day() ? '今天要練' : `${shortDay(p.due)} 再練`));
+    }))); };
+    box.open = openGroups.has(name); fill();
+    box.ontoggle = () => { if (box.open) openGroups.add(name); else openGroups.delete(name); fill(); };
+    return box;
   }));
 }
 function putBack(id) { // the count towards learned starts again; how often it was right or wrong is kept
@@ -373,14 +396,14 @@ function refresh() {
   if (!started) {
     if (!words.size) return message('現在讀不到單字，連上網路再打開一次。');
     started = true;
-    if (!mine().length) { set = 'talk'; drawSets(); }
+    if (!mine().length) { set = 'all'; drawSets(); }
     if (mine().length) newRound(); else message('這一組還沒有單字。');
   } else if (!round) { if (mine().length) newRound(); }
   else if (atEnd) finish();
   if (!$('list').hidden) drawList();
 }
 function readWord(d) {
-  const x = d.data() || {}, w = { id: d.id, word: str(x.word), pos: str(x.pos), zh: str(x.zh), en: str(x.en), sentence: str(x.sentence), sentence_from: str(x.sentence_from), added: str(x.added), set: ['toefl', 'gre'].includes(x.set) ? x.set : 'talk' };
+  const x = d.data() || {}, w = { id: d.id, word: str(x.word), pos: str(x.pos), zh: str(x.zh), en: str(x.en), sentence: str(x.sentence), sentence_from: str(x.sentence_from), added: str(x.added), set: ['toefl', 'gre'].includes(x.set) ? x.set : 'talk', group: str(x.group) || '其他', near: Array.isArray(x.near) ? x.near : [] };
   return w.word && w.zh ? w : null; // a half-written entry is left out, not shown broken
 }
 function readProgress(d) {
