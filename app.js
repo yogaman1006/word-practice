@@ -1,5 +1,5 @@
 {
-// Words, scenes and answers come from store.js, and only after the owner has signed in.
+// Words, scenes and answers come from store.js.
 // They are separate so that adding or fixing a word can never touch an answer.
 const ROUND = 10;
 const GAP_DAYS = [0, 1, 7, 27, 60]; // days until a word is asked again, by level
@@ -366,73 +366,12 @@ const quiet = () => { hush(); if (run) { halt(); if (!$('shadow').hidden) drawSh
 addEventListener('pagehide', quiet);
 document.addEventListener('visibilitychange', () => { if (document.hidden) quiet(); });
 
-// ---- signed in: is everything saved ----
-const PROBLEM = { offline: '連上網路後會自動再存。', denied: '雲端不讓存，請檢查 Firebase 的規則。', full: '今天的免費額度用完了，明天會自動再存。', error: '雲端現在有問題，等一下會自動再試。' };
-function drawCloud() {
-  const c = site.cloud.state();
-  const text = c.problem ? `${c.waiting ? `有 ${c.waiting} 個字的答案` : '現在連不到雲端。答案'}還沒存上去，${PROBLEM[c.problem] || PROBLEM.error}` : c.waiting ? '正在存到雲端…' : '答案已經存到雲端。';
-  $('cloud').replaceChildren(el('p', '', !c.waiting && c.problem ? PROBLEM[c.problem] || PROBLEM.error : text), btn('plain', '登出', async () => {
-    if (await site.cloud.signOut()) location.reload(); else warn('還有答案沒存到雲端，連上網路再登出。');
-  }));
-}
-
-// ---- not signed in: nothing but this ----
-let first = false; // first time: make a password
-const SAY = {
-  wrong: 'Email 或密碼不對。', many: '試太多次了，等幾分鐘再試。', offline: '現在連不上網路。', weak: '密碼太短，至少要 8 個字。', exists: '這個 Email 已經建立過密碼，直接登入就好。',
-  notopen: 'Firebase 還沒打開 Email/Password 登入。', setup: '設定不對，請按「重貼設定」。', denied: '密碼對了，但資料庫不讓讀。請檢查 Firestore 的規則貼好了沒有。', nodb: '密碼對了，但找不到資料庫。請先在 Firebase 建立 Firestore。', error: '現在登入不了，等一下再試。',
-};
-function gate(note = '') {
-  const c = site.cloud.state(), box = $('gatebox');
-  document.body.toggleAttribute('data-gate', !c.signedIn);
-  if (c.signedIn) return box.replaceChildren();
-  const say = el('p', 'note', note), go = el('button', 'go'), form = el('form'); say.setAttribute('role', 'alert');
-  if (!c.setUp) {
-    const area = Object.assign(el('textarea'), { rows: 7, spellcheck: false, autocapitalize: 'off', autocomplete: 'off', required: true });
-    go.textContent = '下一步';
-    form.append(el('label', '', '第一次使用：把 Firebase 給你的設定整段貼進來', area), go, say);
-    form.onsubmit = e => { e.preventDefault(); if (site.cloud.setUp(area.value)) gate(); else say.textContent = '這段裡面找不到 projectId 和 apiKey，請整段重新複製。'; };
-  } else {
-    const mail = el('input'), pass = el('input');
-    Object.assign(mail, { type: 'email', name: 'email', autocomplete: 'username', required: true });
-    Object.assign(pass, { type: 'password', name: 'password', autocomplete: first ? 'new-password' : 'current-password', required: true });
-    if (first) pass.minLength = 8;
-    go.textContent = first ? '建立密碼並登入' : '登入';
-    form.append(el('label', '', 'Email', mail), el('label', '', first ? '自己取一個新密碼，至少 8 個字' : '密碼', pass), go, say);
-    form.onsubmit = async e => {
-      e.preventDefault(); if (go.disabled) return;
-      if (first && pass.value.length < 8) { say.textContent = SAY.weak; return; }
-      go.disabled = true; say.textContent = '正在登入…';
-      try { await site.cloud[first ? 'signUp' : 'signIn'](mail.value.trim(), pass.value); }
-      catch (x) {
-        if (first && ['exists', 'denied', 'nodb', 'error', 'offline'].includes(x?.code)) { first = x.code === 'offline'; const m = mail.value; gate(SAY[x.code]); box.querySelector('input').value = m; return; }
-        pass.value = ''; go.disabled = false; say.textContent = SAY[x?.code] || SAY.error; return;
-      }
-      gate(); start();
-    };
-    form.append(btn('plain', first ? '我已經有密碼' : '第一次用，建立密碼', () => { first = !first; gate(); }), btn('plain', '重貼設定', () => { site.cloud.forgetSetup(); gate(); }));
-  }
-  box.replaceChildren(el('h1', '', '單字練習'), form);
-}
-site.cloud.onChange(() => {
-  const c = site.cloud.state();
-  if (begun && !c.signedIn) return location.reload(); // the login has ended: show nothing but the gate
-  if (c.signedIn) drawCloud();
-});
-
 // ---- loading ----
 const message = t => { $('top').replaceChildren(el('p', 'sub', t)); $('answers').replaceChildren(); };
-function noWords() { // right after the first sign-in: the words are waiting to be locked
-  const code = site.cloud.state().code, copy = btn('go', '複製代碼', async () => {
-    try { await navigator.clipboard.writeText(code); copy.textContent = '複製好了'; } catch { getSelection().selectAllChildren(line); copy.textContent = '請長按上面的代碼複製'; }
-  }), line = el('p', 'code', code);
-  $('top').replaceChildren(el('h1', '', '登入好了'), el('p', 'sub', '還差單字。把這段代碼傳給 Claude，單字就會鎖好送進來。'), line, el('p', 'sub', '這段代碼只能上鎖，不能打開，傳出去沒關係。'));
-  $('answers').replaceChildren(copy, btn('plain', '看看單字到了沒', () => site.cloud.sync(true)));
-}
 function refresh() {
   if (!gotWords || !gotProgress) return;
   if (!started) {
-    if (!words.size) return noWords();
+    if (!words.size) return message('現在讀不到單字，連上網路再打開一次。');
     started = true;
     if (!mine().length) { set = 'talk'; drawSets(); }
     if (mine().length) newRound(); else message('這一組還沒有單字。');
@@ -448,19 +387,12 @@ function readProgress(d) {
   const x = d.data() || {};
   return { level: Math.max(0, Math.min(LEARNED, Math.floor(+x.level) || 0)), due: /^\d{4}-\d\d-\d\d$/.test(x.due) ? x.due : day(), right: +x.right || 0, wrong: +x.wrong || 0, last: str(x.last) };
 }
-let begun = false;
-function start() {
-  if (begun) return;
-  begun = true; drawCloud();
-  const db = site.db;
-  db.collection('words').onSnapshot(s => { words = new Map(s.docs.map(readWord).filter(Boolean).map(w => [w.id, w])); gotWords = true; refresh(); });
-  db.collection('scenes').onSnapshot(s => {
-    scenes = s.docs.map(readScene).filter(Boolean).sort((a, b) => b.added.localeCompare(a.added) || a.id.localeCompare(b.id)); gotScenes = true;
-    if (!$('shadow').hidden && !scene) drawShadow();
-  });
-  db.collection('progress').onSnapshot(s => { saved = new Map(s.docs.map(d => [d.id, readProgress(d)])); gotProgress = true; refresh(); });
-}
-gate();
-if (site.cloud.state().signedIn) start();
+site.db.collection('words').onSnapshot(s => { words = new Map(s.docs.map(readWord).filter(Boolean).map(w => [w.id, w])); gotWords = true; refresh(); });
+site.db.collection('scenes').onSnapshot(s => {
+  scenes = s.docs.map(readScene).filter(Boolean).sort((a, b) => b.added.localeCompare(a.added) || a.id.localeCompare(b.id)); gotScenes = true;
+  if (!$('shadow').hidden && !scene) drawShadow();
+});
+site.db.collection('progress').onSnapshot(s => { saved = new Map(s.docs.map(d => [d.id, readProgress(d)])); gotProgress = true; refresh(); });
+site.start();
 navigator.serviceWorker?.register('sw.js').catch(e => console.warn('offline copy', e));
 }

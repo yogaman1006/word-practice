@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'unsafe-inline';font-src 'self';img-src 'self';manifest-src 'self';worker-src 'self';connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com;form-action 'none';base-uri 'none'">
-<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'unsafe-inline';font-src 'self';img-src 'self';manifest-src 'self';worker-src 'self';connect-src 'self';form-action 'none';base-uri 'none'">
+<meta name="robots" content="noindex,nofollow,noarchive,noimageindex">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -41,14 +41,6 @@ nav button[aria-current=page]{border-color:currentColor;font-weight:700}
 .sets{display:flex;gap:8px;padding:12px 0 2px}
 .sets button{flex:1;min-height:44px;padding:0 6px;border:2px solid var(--ink);border-radius:12px;background:none;font-size:16px}
 .sets button[aria-pressed=true]{background:var(--ink);color:light-dark(#fff,#0b1a20);font-weight:700}
-#gate{display:none;min-height:100dvh;background:var(--field);padding:calc(24px + env(safe-area-inset-top)) 0 calc(24px + env(safe-area-inset-bottom))}
-[data-gate] #gate{display:block}
-[data-gate]>header,[data-gate]>main,[data-gate]>#warn{display:none}
-.code{margin:14px 0 0;padding:12px;border:2px solid var(--line);border-radius:12px;background:var(--bg);font:15px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
-#cloud p{margin:8px 0 0}
-#cloud .plain{margin:0;padding:0;color:inherit}
-#gate label{display:block;margin-top:12px;font-size:15px}
-#gate input,#gate textarea{display:block;width:100%;min-height:48px;margin-top:4px;padding:10px 12px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit}
 .snd{display:flex;gap:10px;margin-top:14px}
 .snd button{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:2px solid var(--line);border-radius:22px;background:var(--bg);font-size:16px}
 .snd svg{width:18px;height:18px;flex:none}
@@ -123,8 +115,7 @@ h2{margin:0 0 4px;font-size:18px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
-<body data-gate>
-<section id="gate"><div class="wrap" id="gatebox"></div></section>
+<body>
 <header><div class="wrap"><nav aria-label="頁面">
 <button id="tab-practice" type="button" aria-current="page">練習</button>
 <button id="tab-shadow" type="button">跟讀</button>
@@ -141,7 +132,7 @@ h2{margin:0 0 4px;font-size:18px}
 <div style="background:var(--field);padding:6px 0 26px"><div class="wrap" id="stage"></div></div>
 <div class="wrap" id="controls"></div>
 </section>
-<section id="list" hidden><div id="listfield" style="background:var(--field);padding-bottom:18px"><div class="wrap"><h1 id="count">單字表</h1><div id="cloud"></div></div></div><div class="wrap"><details id="known" hidden><summary id="knowncount"></summary><ul id="knownrows"></ul></details><ul id="rows"></ul></div></section>
+<section id="list" hidden><div id="listfield" style="background:var(--field);padding-bottom:18px"><div class="wrap"><h1 id="count">單字表</h1><p class="sub">答案只存在這支手機裡。</p></div></div><div class="wrap"><details id="known" hidden><summary id="knowncount"></summary><ul id="knownrows"></ul></details><ul id="rows"></ul></div></section>
 </main>
 <div id="warn" role="status" hidden><div class="wrap"><span id="warntext"></span><button id="retry" type="button">再存一次</button></div></div>
 <script src="store.js"></script>

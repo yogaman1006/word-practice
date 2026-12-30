@@ -1,11 +1,9 @@
 # 單字練習
 
-手機用的練習頁，可以放到 iPhone 桌面全螢幕打開。
+手機用的英文單字練習頁，打開連結就能練，可以放到 iPhone 主畫面全螢幕打開。
 
-這裡只有空的頁面。單字、對話和答案都在使用者自己的 Firebase 裡，登入後才看得到。
-
-- `firestore.rules`：貼到 Firestore 的規則，每個帳號只碰得到自己的資料。
-- `box.json`：送新內容用的信箱，裡面都是上鎖的亂碼，只有本人登入後能打開。
-- `tools/lock.mjs`：把新內容上鎖再放進信箱。原始檔不能放進這個資料夾。
+- `words.json`：單字，一行一個。`scenes.json`：跟讀的短對話，一行一段。改這兩個檔，頁面就會更新。
+- `tools/add.mjs`：檢查並加入新的單字或對話，已經有的會跳過。
+- 答案只存在每個人自己的裝置裡，不會傳出去。
 
 字型 Gabarito：SIL Open Font License，見 `fonts/LICENSE.txt`。
